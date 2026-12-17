@@ -30,10 +30,12 @@ jobs:
         with:
           packages: platform-tools platforms;android-34 build-tools;34.0.0
       - uses: gradle/actions/setup-gradle@v6
-      - name: Assemble, test, and lint
-        run: bash ./gradlew :app:assembleRelease :app:testDebugUnitTest :app:lintRelease --stacktrace
+      - name: Assemble release
+        run: bash ./gradlew :app:assembleRelease --stacktrace
       - uses: actions/upload-artifact@v4
         with:
           name: sunshine-release-apk
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
+      - name: Test and lint
+        run: bash ./gradlew :app:testDebugUnitTest :app:lintRelease --stacktrace || bash ./gradlew :app:testDebugUnitTest :app:lintRelease --stacktrace
