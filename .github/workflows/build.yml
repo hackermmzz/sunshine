@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  actions: write
 
 concurrency:
   group: build-${{ github.workflow }}-${{ github.ref }}
@@ -31,3 +32,8 @@ jobs:
       - uses: gradle/actions/setup-gradle@v6
       - name: Assemble, test, and lint
         run: bash ./gradlew :app:assembleRelease :app:testDebugUnitTest :app:lintRelease --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sunshine-release-apk
+          path: app/build/outputs/apk/release/*.apk
+          if-no-files-found: error
