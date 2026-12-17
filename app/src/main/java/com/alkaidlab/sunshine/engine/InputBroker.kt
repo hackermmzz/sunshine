@@ -3,10 +3,13 @@ package com.alkaidlab.sunshine.engine
 import android.content.Context
 import android.os.SystemClock
 import android.util.DisplayMetrics
+import android.view.InputDevice
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.WindowManager
+import com.alkaidlab.sunshine.controller.MouseButtonTransition
+import com.alkaidlab.sunshine.controller.MouseStepAction
 import com.alkaidlab.sunshine.service.CaptureGeometry
 import com.alkaidlab.sunshine.service.SunshineRuntimeManager
 
@@ -48,7 +51,12 @@ object InputBroker {
     @JvmStatic @Synchronized fun setRotationCompatibility(enabled: Boolean) { rotationCompat = enabled }
     private var mouseX = 0f
     private var mouseY = 0f
+    private var mouseButtons = 0
+    private var mouseDownAt = 0L
     private var downTime = 0L
+    internal var deliverPointer: (MotionEvent) -> Unit = { event ->
+        try { SunshineRuntimeManager.getInstance().injectMotionEvent(event) } finally { event.recycle() }
+    }
     private var modifiers = 0
     private data class Finger(val androidId: Int, var x: Float, var y: Float, var pressure: Float)
     private val fingers = linkedMapOf<Long, Finger>()
@@ -140,7 +148,49 @@ object InputBroker {
             7 -> clearClient(id ushr 32)
         }
     }
-    @JvmStatic @Synchronized fun reset() { if (fingers.isNotEmpty()) emit(MotionEvent.ACTION_CANCEL); fingers.clear() }
+    @JvmStatic @Synchronized fun reset() {
+        if (fingers.isNotEmpty()) emit(MotionEvent.ACTION_CANCEL)
+        fingers.clear()
+        releaseMouseButtons()
+    }
+    private fun releaseMouseButtons() {
+        if (mouseButtons == 0) return
+        val before = mouseButtons
+        mouseButtons = 0
+        emitMouseSteps(before, 0)
+    }
+    private fun emitMouseSteps(before: Int, after: Int) {
+        if (before == 0 && after != 0) mouseDownAt = SystemClock.uptimeMillis()
+        MouseButtonTransition.steps(before, after).forEach { step ->
+            injectPointer(when (step.action) {
+                MouseStepAction.DOWN -> MotionEvent.ACTION_DOWN
+                MouseStepAction.MOVE -> MotionEvent.ACTION_MOVE
+                MouseStepAction.UP -> MotionEvent.ACTION_UP
+                MouseStepAction.HOVER_MOVE -> MotionEvent.ACTION_HOVER_MOVE
+                MouseStepAction.BUTTON_PRESS -> MotionEvent.ACTION_BUTTON_PRESS
+                MouseStepAction.BUTTON_RELEASE -> MotionEvent.ACTION_BUTTON_RELEASE
+            }, step.buttons, step.actionButton)
+        }
+        if (after == 0) mouseDownAt = 0L
+    }
+    private fun injectPointer(action: Int, buttons: Int, actionButton: Int = 0) {
+        val point = position(mouseX, mouseY, clientWidth, clientHeight)
+        val now = SystemClock.uptimeMillis()
+        val props = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_MOUSE }
+        val coords = MotionEvent.PointerCoords().apply {
+            x = point.first
+            y = point.second
+            pressure = if (buttons == 0) 0f else 1f
+        }
+        val event = MotionEvent.obtain(if (mouseDownAt == 0L) now else mouseDownAt, now, action, 1,
+            arrayOf(props), arrayOf(coords), 0, buttons, 1f, 1f, 0, 0, InputDevice.SOURCE_MOUSE, 0)
+        if (actionButton != 0) {
+            runCatching {
+                MotionEvent::class.java.getMethod("setActionButton", Int::class.javaPrimitiveType).invoke(event, actionButton)
+            }
+        }
+        deliverPointer(event)
+    }
     @JvmStatic @Synchronized fun clearClient(client: Long) {
         val owned = fingers.keys.filter { it >= 0 && (it ushr 32) == client }
         owned.forEach { id -> emit(if (fingers.size == 1) MotionEvent.ACTION_UP else MotionEvent.ACTION_POINTER_UP, id); fingers.remove(id) }
@@ -148,14 +198,22 @@ object InputBroker {
     @JvmStatic @Synchronized fun absoluteMouse(x: Float, y: Float, width: Int, height: Int) {
         setActiveClientDimensions(width, height)
         mouseX = x; mouseY = y
-        fingers[-1L]?.let { val p = position(x, y, width, height); it.x = p.first; it.y = p.second; emit(MotionEvent.ACTION_MOVE) }
+        injectPointer(if (mouseButtons == 0) MotionEvent.ACTION_HOVER_MOVE else MotionEvent.ACTION_MOVE, mouseButtons)
     }
     @JvmStatic @Synchronized fun relativeMouse(x: Int, y: Int) {
         absoluteMouse((mouseX + x).coerceIn(0f, clientWidth.toFloat()), (mouseY + y).coerceIn(0f, clientHeight.toFloat()), clientWidth, clientHeight)
     }
     @JvmStatic @Synchronized fun mouseButton(button: Int, down: Int) {
-        if (button == 1) nativeTouch(if (down == 1) 1 else 2, -1L, mouseX / clientWidth, mouseY / clientHeight, 1f, clientWidth, clientHeight)
-        else if (button == 3) SunshineRuntimeManager.getInstance().handleKeyboardEvent(KeyEvent.KEYCODE_BACK, down == 1, 0)
+        val mask = when (button) {
+            1 -> MotionEvent.BUTTON_PRIMARY
+            3 -> MotionEvent.BUTTON_SECONDARY
+            else -> return
+        }
+        val before = mouseButtons
+        val after = if (down == 1) before or mask else before and mask.inv()
+        if (before == after) return
+        mouseButtons = after
+        emitMouseSteps(before, after)
     }
     @JvmStatic @Synchronized fun scroll(horizontal: Int, vertical: Int) {
         val point = position(mouseX, mouseY, clientWidth, clientHeight)
