@@ -58,9 +58,31 @@ object CaptureGeometry {
     }
 
     /**
-     * Input injection uses the display's current logical size. The engine process can report
-     * that rectangle transposed into the panel's natural orientation; the host canvas is the
-     * size the capture and the pointer must actually cover.
+     * Rotate the panel into the display's current orientation.
+     * A reported size that already matches that orientation is kept, including a wm size override.
+     * A report that is still the unrotated panel is rotated. Any other mismatch is swapped.
+     */
+    fun logicalDisplaySize(naturalWidth: Int, naturalHeight: Int, rotation: Int,
+                           reportedWidth: Int, reportedHeight: Int): Pair<Int, Int> {
+        val quarterTurn = (rotation and 1) == 1
+        val rotated = when {
+            naturalWidth > 0 && naturalHeight > 0 && quarterTurn -> naturalHeight to naturalWidth
+            naturalWidth > 0 && naturalHeight > 0 -> naturalWidth to naturalHeight
+            else -> 0 to 0
+        }
+        if (reportedWidth < 1 || reportedHeight < 1) return if (rotated.first > 0) rotated else 1 to 1
+        if (rotated.first <= 0) return reportedWidth to reportedHeight
+        val reportedPortrait = reportedWidth < reportedHeight
+        val rotatedPortrait = rotated.first < rotated.second
+        if (reportedPortrait == rotatedPortrait || reportedWidth == reportedHeight) return reportedWidth to reportedHeight
+        if (close(reportedWidth, naturalWidth) && close(reportedHeight, naturalHeight)) return rotated
+        return reportedHeight to reportedWidth
+    }
+
+    /**
+     * Kept for callers that only know two rectangles. Display capture no longer uses this:
+     * a 1920×1080 stream canvas is not a transpose of a 1080×2400 panel, so it cannot
+     * recover the landscape logical size.
      */
     fun logicalSize(reportedWidth: Int, reportedHeight: Int, configuredWidth: Int, configuredHeight: Int): Pair<Int, Int> {
         if (reportedWidth < 1 || reportedHeight < 1) return configuredWidth.coerceAtLeast(1) to configuredHeight.coerceAtLeast(1)

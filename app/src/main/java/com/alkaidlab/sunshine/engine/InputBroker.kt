@@ -1,7 +1,6 @@
 package com.alkaidlab.sunshine.engine
 
 import android.content.Context
-import android.graphics.Point
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.InputDevice
@@ -12,6 +11,7 @@ import android.view.WindowManager
 import com.alkaidlab.sunshine.controller.MouseButtonTransition
 import com.alkaidlab.sunshine.controller.MouseStepAction
 import com.alkaidlab.sunshine.service.CaptureGeometry
+import com.alkaidlab.sunshine.service.DisplaySize
 import com.alkaidlab.sunshine.service.SunshineRuntimeManager
 
 /** Android events are delivered by the host's existing Shizuku input service. */
@@ -87,30 +87,53 @@ object InputBroker {
     private fun readDisplayDimensions() {
         val display = displayManager?.getDisplay(sourceDisplayId)
         if (display != null) {
-            val size = Point()
-            @Suppress("DEPRECATION") display.getRealSize(size)
-            displayRotation = display.rotation
-            applyDisplaySize(size.x, size.y)
+            val raw = DisplaySize.raw(display)
+            if (raw != null) {
+                displayRotation = raw.rotation
+                applyDisplaySize(raw.width, raw.height)
+                return
+            }
+            val guess = DisplaySize.guess(display) ?: return
+            displayRotation = guess.rotation
+            // The host canvas is already the logical size. A sandboxed portrait
+            // report must not clip that landscape range back to the panel width.
+            val hostPortrait = captureWidth < captureHeight
+            val guessPortrait = guess.width < guess.height
+            if (captureWidth > 1 && captureHeight > 1 && guess.width != guess.height && hostPortrait != guessPortrait) {
+                applyDisplaySize(captureWidth, captureHeight)
+            } else {
+                applyDisplaySize(guess.width, guess.height)
+            }
             return
         }
         // Never substitute primary-screen metrics for a missing secondary display.
         if (sourceDisplayId != 0) return
         val wm = context?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return
         @Suppress("DEPRECATION")
-        displayRotation = wm.defaultDisplay.rotation
+        val windowDisplay = wm.defaultDisplay ?: return
+        val fallback = DisplaySize.read(windowDisplay)
+        if (fallback != null) {
+            displayRotation = fallback.rotation
+            applyDisplaySize(fallback.width, fallback.height)
+            return
+        }
+        displayRotation = windowDisplay.rotation
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val bounds = wm.maximumWindowMetrics.bounds
             applyDisplaySize(bounds.width(), bounds.height())
             return
         }
         val metrics = displayMetrics
-        @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
+        @Suppress("DEPRECATION") windowDisplay.getRealMetrics(metrics)
         applyDisplaySize(metrics.widthPixels, metrics.heightPixels)
     }
-    private fun applyDisplaySize(reportedWidth: Int, reportedHeight: Int) {
-        val logical = CaptureGeometry.logicalSize(reportedWidth, reportedHeight, captureWidth, captureHeight)
-        inputWidth = logical.first
-        inputHeight = logical.second
+    private fun applyDisplaySize(width: Int, height: Int) {
+        if (width < 1 || height < 1) return
+        if (inputWidth != width || inputHeight != height) {
+            android.util.Log.i("SunshineInput", "Pointer range ${width}x${height} rotation=$displayRotation")
+        }
+        inputWidth = width
+        inputHeight = height
         // A DeX mirror can fit a landscape system display inside a portrait capture surface.
         if (sourceDisplayId == 0) setCaptureDimensions(inputWidth, inputHeight)
     }

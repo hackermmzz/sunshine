@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.DisplayManager
-import android.graphics.Point
 import android.view.Display
 import android.media.AudioAttributes
 import android.media.AudioFormat
@@ -16,6 +15,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.InputDevice
+import android.view.InputEvent
 import android.view.KeyCharacterMap
 import android.view.KeyEvent
 import android.view.MotionEvent
@@ -132,21 +132,50 @@ class SunshineRuntimeManager private constructor() {
         }
     }
 
+    private var loggedCaptureSize: String? = null
     private fun displayCaptureSize(fallbackWidth: Int, fallbackHeight: Int): IntArray {
         _virtualScreenState.value.takeIf { it.active && it.mode == "desktop" }?.let { return intArrayOf(it.width, it.height) }
-        val primarySize = Point()
-        @Suppress("DEPRECATION") captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(primarySize)
-        if (primarySize.x > 0 && primarySize.y > 0) return intArrayOf(primarySize.x, primarySize.y)
+        val display = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)
+        val logical = display?.let { DisplaySize.raw(it) }
+        if (logical != null && logical.width > 0 && logical.height > 0) {
+            logCapture("${logical.width}x${logical.height}@${logical.rotation}")
+            return intArrayOf(logical.width, logical.height)
+        }
+        val shell = shellLogicalSize()
+        if (shell != null) {
+            logCapture("${shell[0]}x${shell[1]}@shell")
+            return shell
+        }
+        val guess = display?.let { DisplaySize.guess(it) }
+        if (guess != null && guess.width > 0 && guess.height > 0) {
+            logCapture("${guess.width}x${guess.height}@${guess.rotation}")
+            return intArrayOf(guess.width, guess.height)
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val manager = context?.getSystemService(Context.WINDOW_SERVICE) as? android.view.WindowManager
             val bounds = manager?.maximumWindowMetrics?.bounds
             if (bounds != null && bounds.width() > 0 && bounds.height() > 0)
                 return intArrayOf(bounds.width(), bounds.height())
         }
-        val size = Point()
-        captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(size)
-        return if (size.x > 0 && size.y > 0) intArrayOf(size.x, size.y)
-        else intArrayOf(fallbackWidth.coerceAtLeast(1), fallbackHeight.coerceAtLeast(1))
+        return intArrayOf(fallbackWidth.coerceAtLeast(1), fallbackHeight.coerceAtLeast(1))
+    }
+    private fun logCapture(label: String) {
+        if (loggedCaptureSize == label) return
+        loggedCaptureSize = label
+        SunshineLogManager.log("DISPLAY", "Logical capture $label")
+    }
+    private fun shellLogicalSize(): IntArray? {
+        val output = PrivilegedShell.run(arrayOf("dumpsys", "window", "displays")) ?: return null
+        val display = Regex("(?m)^\\s*Display: mDisplayId=0\\b[\\s\\S]*?(?=\\n\\s*Display: mDisplayId=|\\z)")
+            .find(output)?.value ?: return null
+        val current = Regex("\\bcur=(\\d+)x(\\d+)").find(display) ?: return null
+        val width = current.groupValues[1].toIntOrNull() ?: return null
+        val height = current.groupValues[2].toIntOrNull() ?: return null
+        return if (width > 0 && height > 0) intArrayOf(width, height) else null
+    }
+    private fun defaultDisplayRotation(): Int {
+        val display = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY) ?: return 0
+        return DisplaySize.read(display)?.rotation ?: display.rotation
     }
 
     /** A low-resolution or differently oriented first client must never shrink later clients. */
@@ -154,7 +183,7 @@ class SunshineRuntimeManager private constructor() {
         if ((_virtualScreenState.value.active && _virtualScreenState.value.mode == "desktop") || _virtualScreenState.value.busy) return true
         val display = virtualDisplay ?: return false
         if (!frameDispatcher.isRunning) return false
-        frameDispatcher.sourceRotation = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: 0
+        frameDispatcher.sourceRotation = defaultDisplayRotation()
         val size = displayCaptureSize(frameDispatcher.sourceWidth, frameDispatcher.sourceHeight)
         if (size[0] == frameDispatcher.sourceWidth && size[1] == frameDispatcher.sourceHeight) {
             engineClient?.configureCanvas(size[0], size[1], autoRotateEnabled, rotationCompatEnabled)
@@ -662,7 +691,7 @@ class SunshineRuntimeManager private constructor() {
         virtualDisplay?.release()
         virtualDisplay = mp.createVirtualDisplay("SunshineVirtualDisplay", dimensions[0], dimensions[1],
             context?.resources?.displayMetrics?.densityDpi ?: 300, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, surface, null, null)
-        frameDispatcher.sourceRotation = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: 0
+        frameDispatcher.sourceRotation = defaultDisplayRotation()
         engineClient?.configureCanvas(dimensions[0], dimensions[1], autoRotateEnabled, rotationCompatEnabled)
     }
 
@@ -1005,7 +1034,7 @@ class SunshineRuntimeManager private constructor() {
         val fixedCommand = FullscreenDisplay.rotationCommand(help, fixed = true)
         val rotationCommand = FullscreenDisplay.rotationCommand(help)
         return object : FullscreenDisplay.Backend {
-            override fun rotation() = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: 0
+            override fun rotation() = defaultDisplayRotation()
             override fun snapshot(): FullscreenDisplay.Snapshot? {
                 val output = PrivilegedShell.run(arrayOf("wm", "size")) ?: return null
                 val windows = PrivilegedShell.run(arrayOf("dumpsys", "window", "displays")) ?: return null
@@ -1044,9 +1073,8 @@ class SunshineRuntimeManager private constructor() {
     }
 
     private fun primaryDisplaySize(): IntArray {
-        val point = Point()
-        @Suppress("DEPRECATION") captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.getRealSize(point)
-        return intArrayOf(point.x, point.y)
+        val size = captureDisplayManager?.getDisplay(Display.DEFAULT_DISPLAY)?.let { DisplaySize.read(it) }
+        return if (size != null) intArrayOf(size.width, size.height) else intArrayOf(0, 0)
     }
 
     private fun primaryDefaultSize(): FullscreenDisplay.Size {
@@ -1563,6 +1591,12 @@ class SunshineRuntimeManager private constructor() {
         val im = inputManager ?: return
         val method = injectInputMethod ?: return
         try {
+            // An unset display id is routed through the panel's natural viewport.
+            // In landscape that viewport is only the left portion of the screen.
+            runCatching {
+                InputEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType)
+                    .invoke(event, Display.DEFAULT_DISPLAY)
+            }
             method.invoke(im, event, 0)
         } catch (e: Exception) {
             SunshineLogManager.log("INJECT_ERR", "injectInputEvent error: ${(e.cause ?: e).message}")
