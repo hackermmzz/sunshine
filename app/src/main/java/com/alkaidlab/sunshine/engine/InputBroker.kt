@@ -1,6 +1,7 @@
 package com.alkaidlab.sunshine.engine
 
 import android.content.Context
+import android.graphics.Point
 import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.view.InputDevice
@@ -86,13 +87,10 @@ object InputBroker {
     private fun readDisplayDimensions() {
         val display = displayManager?.getDisplay(sourceDisplayId)
         if (display != null) {
-            val metrics = displayMetrics
-            @Suppress("DEPRECATION") display.getRealMetrics(metrics)
+            val size = Point()
+            @Suppress("DEPRECATION") display.getRealSize(size)
             displayRotation = display.rotation
-            inputWidth = metrics.widthPixels
-            inputHeight = metrics.heightPixels
-            // A DeX mirror can fit a landscape system display inside a portrait capture surface.
-            if (sourceDisplayId == 0) setCaptureDimensions(inputWidth, inputHeight)
+            applyDisplaySize(size.x, size.y)
             return
         }
         // Never substitute primary-screen metrics for a missing secondary display.
@@ -102,14 +100,19 @@ object InputBroker {
         displayRotation = wm.defaultDisplay.rotation
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
             val bounds = wm.maximumWindowMetrics.bounds
-            setCaptureDimensions(bounds.width(), bounds.height())
-            inputWidth = captureWidth; inputHeight = captureHeight
+            applyDisplaySize(bounds.width(), bounds.height())
             return
         }
         val metrics = displayMetrics
         @Suppress("DEPRECATION") wm.defaultDisplay.getRealMetrics(metrics)
-        setCaptureDimensions(metrics.widthPixels, metrics.heightPixels)
-        inputWidth = captureWidth; inputHeight = captureHeight
+        applyDisplaySize(metrics.widthPixels, metrics.heightPixels)
+    }
+    private fun applyDisplaySize(reportedWidth: Int, reportedHeight: Int) {
+        val logical = CaptureGeometry.logicalSize(reportedWidth, reportedHeight, captureWidth, captureHeight)
+        inputWidth = logical.first
+        inputHeight = logical.second
+        // A DeX mirror can fit a landscape system display inside a portrait capture surface.
+        if (sourceDisplayId == 0) setCaptureDimensions(inputWidth, inputHeight)
     }
     private fun position(x: Float, y: Float, width: Int, height: Int): Pair<Float, Float> {
         ensureDisplayDimensions()

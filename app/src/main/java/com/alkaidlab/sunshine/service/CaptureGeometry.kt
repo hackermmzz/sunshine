@@ -56,4 +56,22 @@ object CaptureGeometry {
         val captured = mapPositionUnclamped(x, y, captureWidth, captureHeight, targetWidth, targetHeight, turn)
         return mapPosition(captured.first, captured.second, displayWidth, displayHeight, captureWidth, captureHeight)
     }
+
+    /**
+     * Input injection uses the display's current logical size. The engine process can report
+     * that rectangle transposed into the panel's natural orientation; the host canvas is the
+     * size the capture and the pointer must actually cover.
+     */
+    fun logicalSize(reportedWidth: Int, reportedHeight: Int, configuredWidth: Int, configuredHeight: Int): Pair<Int, Int> {
+        if (reportedWidth < 1 || reportedHeight < 1) return configuredWidth.coerceAtLeast(1) to configuredHeight.coerceAtLeast(1)
+        if (configuredWidth <= 1 || configuredHeight <= 1 || reportedWidth == reportedHeight) return reportedWidth to reportedHeight
+        val transposed = (reportedWidth > reportedHeight) != (configuredWidth > configuredHeight) &&
+            close(reportedWidth, configuredHeight) && close(reportedHeight, configuredWidth)
+        return if (transposed) configuredWidth to configuredHeight else reportedWidth to reportedHeight
+    }
+
+    private fun close(a: Int, b: Int): Boolean {
+        val delta = kotlin.math.abs(a - b)
+        return delta <= 16 || delta * 20 <= maxOf(a, b)
+    }
 }

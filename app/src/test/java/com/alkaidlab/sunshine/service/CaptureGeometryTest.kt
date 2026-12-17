@@ -34,6 +34,17 @@ class CaptureGeometryTest {
     @Test fun similarDeviceAspectOnlyNeedsSmallBars() {
         assertEquals(CaptureGeometry.Viewport(16, 0, 3168, 1440), CaptureGeometry.fit(3168, 1440, 3200, 1440))
     }
+    @Test fun transposedEngineReportDoesNotShrinkTheLandscapeCanvas() {
+        assertEquals(2400 to 1080, CaptureGeometry.logicalSize(1080, 2400, 2400, 1080))
+        assertEquals(1600 to 2560, CaptureGeometry.logicalSize(2560, 1600, 1600, 2560))
+        assertEquals(2399f, CaptureGeometry.mapPosition(1920f, 1080f, 2400, 1080, 1920, 1080).first, 1f)
+        assertEquals(1079f, CaptureGeometry.mapPosition(1920f, 540f, 1080, 2400, 1920, 1080).first, 1f)
+    }
+    @Test fun unrelatedDisplaySizeStillReplacesTheCanvas() {
+        assertEquals(2400 to 1080, CaptureGeometry.logicalSize(2400, 1080, 2400, 1080))
+        assertEquals(1920 to 1080, CaptureGeometry.logicalSize(1920, 1080, 1440, 3168))
+        assertEquals(1080 to 2400, CaptureGeometry.logicalSize(1080, 2400, 1, 1))
+    }
     @Test fun touchCoordinatesFollowPortraitAndLandscapeCanvases() {
         assertEquals(720f to 1600f, CaptureGeometry.mapPosition(360f, 640f, 1440, 3200, 720, 1280))
         assertEquals(1600f to 720f, CaptureGeometry.mapPosition(640f, 360f, 3200, 1440, 1280, 720))
