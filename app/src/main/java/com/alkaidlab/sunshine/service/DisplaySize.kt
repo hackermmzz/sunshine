@@ -31,27 +31,31 @@ object DisplaySize {
         return Size(logical.first, logical.second, display.rotation)
     }
 
-    private fun fromDisplayOutParam(display: Display): Size? = try {
-        val type = Class.forName("android.view.DisplayInfo")
-        val info = type.getDeclaredConstructor().newInstance()
-        val method = Display::class.java.getMethod("getDisplayInfo", type)
-        val copied = method.invoke(display, info) as? Boolean ?: return null
-        if (!copied) null else sizeOf(type, info)
-    } catch (_: Throwable) {
-        null
+    private fun fromDisplayOutParam(display: Display): Size? {
+        return try {
+            val type = Class.forName("android.view.DisplayInfo")
+            val info = type.getDeclaredConstructor().newInstance()
+            val method = Display::class.java.getMethod("getDisplayInfo", type)
+            val copied = method.invoke(display, info) as? Boolean ?: return null
+            if (!copied) null else sizeOf(type, info)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
-    private fun fromDisplayManagerGlobal(display: Display): Size? = try {
-        val globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
-        val getInstance = globalClass.getDeclaredMethod("getInstance")
-        getInstance.isAccessible = true
-        val global = getInstance.invoke(null) ?: return null
-        val getInfo = globalClass.getDeclaredMethod("getDisplayInfo", Int::class.javaPrimitiveType)
-        getInfo.isAccessible = true
-        val info = getInfo.invoke(global, display.displayId) ?: return null
-        sizeOf(info.javaClass, info)
-    } catch (_: Throwable) {
-        null
+    private fun fromDisplayManagerGlobal(display: Display): Size? {
+        return try {
+            val globalClass = Class.forName("android.hardware.display.DisplayManagerGlobal")
+            val getInstance = globalClass.getDeclaredMethod("getInstance")
+            getInstance.isAccessible = true
+            val global = getInstance.invoke(null) ?: return null
+            val getInfo = globalClass.getDeclaredMethod("getDisplayInfo", Int::class.javaPrimitiveType)
+            getInfo.isAccessible = true
+            val info = getInfo.invoke(global, display.displayId) ?: return null
+            sizeOf(info.javaClass, info)
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun sizeOf(type: Class<*>, info: Any): Size? {
